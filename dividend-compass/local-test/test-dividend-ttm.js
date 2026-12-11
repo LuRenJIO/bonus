@@ -21,7 +21,7 @@ function mk(reportDate, exDate, per10, profile) {
 }
 function calc(rawList, now) {
   const { implemented } = div.parseDividends(rawList, now);
-  return div.calcTTMDividend(implemented);
+  return div.calcTTMDividend(implemented, now);
 }
 
 // ---------- 1. 用户场景：今年中期比去年中期早（分红节奏提前） ----------

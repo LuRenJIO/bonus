@@ -128,13 +128,13 @@ function parseDividends(rawList, now) {
   return { implemented, pending, today };
 }
 
-/** TTM 每股现金分红合计（报告期口径；报告期字段缺失时回退滑窗）。返回 {perShare, detail, basis} */
-function calcTTMDividend(implemented) {
-  const byReport = calcTTMByReport(implemented);
+/** TTM 每股现金分红合计（报告期口径；报告期字段缺失时回退滑窗）。endDate 可选，默认今天。返回 {perShare, detail, basis} */
+function calcTTMDividend(implemented, endDate) {
+  const byReport = calcTTMByReport(implemented, endDate);
   if (byReport) {
     return { perShare: byReport.perShare, detail: byReport.detail, basis: 'report', anchor: byReport.anchor };
   }
-  const win = windowTTM(implemented);
+  const win = windowTTM(implemented, endDate);
   return { perShare: win.perShare, detail: win.detail, basis: 'window' };
 }
 
