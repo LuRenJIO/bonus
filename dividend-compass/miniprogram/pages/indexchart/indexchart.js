@@ -150,7 +150,7 @@ Page({
     idx = Math.max(0, Math.min(pts.length - 1, idx));
     if (this._crossIdx === idx) return;   // 未跨点不重绘
     this._crossIdx = idx;
-    this.draw();
+    this.drawThrottled();
 
     // 数据条内容：分时=对昨收涨跌；历史=对前一点涨跌
     const p = pts[idx];
@@ -181,6 +181,14 @@ Page({
     if (this._crossIdx === undefined || this._crossIdx === null) return;
     this._crossIdx = null;
     this.setData({ pressInfo: null });
+    this.draw();
+  },
+
+  /** 滑动重绘节流：30fps 上限 */
+  drawThrottled() {
+    const now = Date.now();
+    if (now - (this._drawTs || 0) < 32) return;
+    this._drawTs = now;
     this.draw();
   },
 

@@ -221,7 +221,7 @@ Page({
     idx = Math.max(0, Math.min(pts.length - 1, idx));
     if (this._priceCrossIdx === idx) return;
     this._priceCrossIdx = idx;
-    this.drawPrice();
+    this.drawPriceThrottled();
 
     const p = pts[idx];
     let chgPct, timeLabel;
@@ -251,6 +251,14 @@ Page({
     if (this._priceCrossIdx === undefined || this._priceCrossIdx === null) return;
     this._priceCrossIdx = null;
     this.setData({ pricePress: null });
+    this.drawPrice();
+  },
+
+  /** 滑动重绘节流：触摸事件频率高于渲染帧率，30fps 限制可显著降低低端机卡顿 */
+  drawPriceThrottled() {
+    const now = Date.now();
+    if (now - (this._priceDrawTs || 0) < 32) return;
+    this._priceDrawTs = now;
     this.drawPrice();
   },
 

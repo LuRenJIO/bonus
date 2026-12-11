@@ -64,16 +64,16 @@ async function getQuotes(syms) {
   return out;
 }
 
-/** 东财分红历史（仅取所需字段） */
+/** 东财分红历史（仅取所需字段，按需列裁剪降低响应体积） */
 async function getDividendHistory(code) {
   const url = 'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_SHAREBONUS_DET' +
-    '&columns=ALL&filter=' + encodeURIComponent('(SECURITY_CODE="' + code + '")') +
+    '&columns=PRETAX_BONUS_RMB,EX_DIVIDEND_DATE' +
+    '&filter=' + encodeURIComponent('(SECURITY_CODE="' + code + '")') +
     '&pageSize=100&pageNumber=1&sortColumns=PLAN_NOTICE_DATE&sortTypes=-1';
   const j = JSON.parse(await httpGet(url, { Referer: 'https://data.eastmoney.com/' }));
   return ((j && j.result && j.result.data) || []).map((r) => ({
     bonusPer10: r.PRETAX_BONUS_RMB,
     exDate: (r.EX_DIVIDEND_DATE || '').slice(0, 10),
-    progress: r.ASSIGN_PROGRESS || '',
   }));
 }
 
@@ -105,6 +105,25 @@ async function safeList(col) {
     const res = await db.collection(col).limit(1000).get();
     return res.data || [];
   } catch (e) { return []; }
+}
+
+/** 并发映射（限制并发数）：把逐股串行抓取改为小并发，降低单次扫描超时风险 */
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  const n = Math.min(limit, items.length);
+  const workers = [];
+  for (let w = 0; w < n; w++) {
+    workers.push((async () => {
+      for (;;) {
+        const i = next++;
+        if (i >= items.length) return;
+        out[i] = await fn(items[i], i);
+      }
+    })());
+  }
+  await Promise.all(workers);
+  return out;
 }
 
 /** 发送订阅消息（失败仅记日志，不中断） */
@@ -141,9 +160,10 @@ async function runScan() {
       (byUser[uid] = byUser[uid] || []).push(a);
     });
 
-    // 本次运行共享缓存
+    // 本次运行共享缓存（跨用户复用，避免同一股票重复抓取）
     const quoteCache = {};   // sym → {price, name?}
     const ttmCache = {};     // code → 每股TTM分红
+    const finCache = {};     // code → 财务报告期列表（黄金坑信号）
     const symOf = (code, market) => ((market || (/^(6|9)/.test(code) ? 'SH' : 'SZ')).toLowerCase()) + code;
 
     for (const uid of Object.keys(byUser)) {
@@ -160,11 +180,14 @@ async function runScan() {
           const fetched = await getQuotes(syms);
           Object.keys(fetched).forEach((sym) => { quoteCache[sym] = fetched[sym]; });
         }
-        // TTM 分红（缺的补抓）
-        for (const r of rules) {
-          if (ttmCache[r.code] === undefined) {
-            ttmCache[r.code] = await getDividendHistory(r.code).then(ttmPerShare).catch(() => 0);
-          }
+        // TTM 分红（缺的补抓；限并发 6，避免逐股串行拖满函数时限）
+        const missing = [];
+        rules.forEach((r) => {
+          if (ttmCache[r.code] === undefined && missing.indexOf(r.code) < 0) missing.push(r.code);
+        });
+        if (missing.length) {
+          const vals = await mapLimit(missing, 6, (c) => getDividendHistory(c).then(ttmPerShare).catch(() => 0));
+          missing.forEach((c, i) => { ttmCache[c] = vals[i]; });
         }
         const quotes = {};
         rules.forEach((r) => {
@@ -177,17 +200,20 @@ async function runScan() {
         const hits = core.matchAlerts(rules, quotes, ttmMap);
         if (hits.length) {
           summary.alert_hits += hits.length;
-          // 黄金坑信号：按净利同比分成色，名称加前缀（本次运行内缓存财务）
-          const finCache = {};
-          for (const h of hits) {
-            try {
-              if (finCache[h.code] === undefined) {
-                finCache[h.code] = await getFinanceMain(h.code).catch(() => null);
-              }
-              h.signal = core.classifySignal(finCache[h.code]);
-            } catch (e) { h.signal = 'plain'; }
-            h.name = core.signalPrefix(h.signal) + h.name;
+          // 黄金坑信号：按净利同比分成色，名称加前缀（财务本次运行内跨用户缓存）
+          const needFin = [];
+          hits.forEach((h) => {
+            const code = h.code;
+            if (finCache[code] === undefined && needFin.indexOf(code) < 0) needFin.push(code);
+          });
+          if (needFin.length) {
+            const vals = await mapLimit(needFin, 3, (c) => getFinanceMain(c).catch(() => null));
+            needFin.forEach((c, i) => { finCache[c] = vals[i]; });
           }
+          hits.forEach((h) => {
+            try { h.signal = core.classifySignal(finCache[h.code]); } catch (e) { h.signal = 'plain'; }
+            h.name = core.signalPrefix(h.signal) + h.name;
+          });
           const r = await send(uid, cfg.TEMPLATE_ID_REMIND,
             core.buildRemindLines(hits) || '自选股息率机会', whenStr, cfg.FIELD_MAP.REMIND);
           if (r.sent) summary.sent_alert++;
@@ -216,7 +242,8 @@ async function runScan() {
       const end = core.localDateStr(new Date(now.getTime() + 24 * 3600 * 1000));
       const filter = "(EX_DIVIDEND_DATE>='" + start + "')(EX_DIVIDEND_DATE<='" + end + "')";
       const url = 'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_SHAREBONUS_DET' +
-        '&columns=ALL&filter=' + encodeURIComponent(filter) + '&pageSize=500&pageNumber=1&sortColumns=EX_DIVIDEND_DATE&sortTypes=1';
+        '&columns=SECURITY_CODE,SECURITY_NAME_ABBR,PRETAX_BONUS_RMB,EX_DIVIDEND_DATE' +
+        '&filter=' + encodeURIComponent(filter) + '&pageSize=500&pageNumber=1&sortColumns=EX_DIVIDEND_DATE&sortTypes=1';
       const j = JSON.parse(await httpGet(url, { Referer: 'https://data.eastmoney.com/' }));
       ((j && j.result && j.result.data) || []).forEach((r) => {
         const exDate = (r.EX_DIVIDEND_DATE || '').slice(0, 10);

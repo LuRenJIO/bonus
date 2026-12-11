@@ -29,32 +29,49 @@ function enrichGoldFavorites(list, gold) {
   return { list: arr, goldItems: arr.filter((x) => x.isGold) };
 }
 
+/** 云函数调用在途去重：同函数 + 同参数并发请求共享同一个 Promise（避免重复计费/重复网络） */
+const inflightCalls = {};
+function callOnce(key, factory) {
+  if (inflightCalls[key]) return inflightCalls[key];
+  const p = factory();
+  inflightCalls[key] = p;
+  const clear = () => { if (inflightCalls[key] === p) delete inflightCalls[key]; };
+  p.then(clear, clear);
+  return p;
+}
+
 /** 调用 stock-service 云函数 */
 function callService(action, data) {
-  return wx.cloud
-    .callFunction({
-      name: 'stock-service',
-      data: Object.assign({ action: action }, data || {}),
-    })
-    .then((res) => {
-      const r = res.result;
-      if (r && r.success) return r.data;
-      throw new Error((r && r.error) || '服务异常');
-    });
+  const d = data || {};
+  return callOnce('stock-service|' + action + '|' + JSON.stringify(d), () =>
+    wx.cloud
+      .callFunction({
+        name: 'stock-service',
+        data: Object.assign({ action: action }, d),
+      })
+      .then((res) => {
+        const r = res.result;
+        if (r && r.success) return r.data;
+        throw new Error((r && r.error) || '服务异常');
+      })
+  );
 }
 
 /** 调用 favorites 云函数 */
 function callFavorites(action, data) {
-  return wx.cloud
-    .callFunction({
-      name: 'favorites',
-      data: Object.assign({ action: action }, data || {}),
-    })
-    .then((res) => {
-      const r = res.result;
-      if (r && r.success) return r.data;
-      throw new Error((r && r.error) || '收藏服务异常');
-    });
+  const d = data || {};
+  return callOnce('favorites|' + action + '|' + JSON.stringify(d), () =>
+    wx.cloud
+      .callFunction({
+        name: 'favorites',
+        data: Object.assign({ action: action }, d),
+      })
+      .then((res) => {
+        const r = res.result;
+        if (r && r.success) return r.data;
+        throw new Error((r && r.error) || '收藏服务异常');
+      })
+  );
 }
 
 /** 亿元格式化：12345678901 → 123.46亿；保留 null */

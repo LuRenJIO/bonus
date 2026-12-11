@@ -22,14 +22,35 @@ const { calcRiskMetrics } = require('./lib/risk');
 function isNum(v) { return typeof v === 'number' && isFinite(v); }
 
 // 内存缓存（云函数实例存活期间有效）：行情 60s，其余 5min
+// 容量上限防实例常驻导致内存无限增长（Map 按插入序淘汰最旧键）
 const cache = new Map();
+const CACHE_MAX = 240;
+const FIN_TTL = 4 * 3600 * 1000;   // 财务数据缓存 4h（按季度更新）
 function cacheGet(key, ttlMs) {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.t < ttlMs) return hit.v;
   if (hit) cache.delete(key);
   return undefined;
 }
-function cacheSet(key, v) { cache.set(key, { t: Date.now(), v }); }
+function cacheSet(key, v) {
+  if (!cache.has(key) && cache.size >= CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, { t: Date.now(), v });
+}
+
+/** 通用缓存读取：未命中或 bypass 时执行 fn，非空结果写缓存（数组为空/ null 不写，避免失败结果锁定） */
+async function cachedCall(key, ttlMs, fn, bypass) {
+  if (!bypass) {
+    const hit = cacheGet(key, ttlMs);
+    if (hit !== undefined) return hit;
+  }
+  const v = await fn();
+  const empty = v === null || v === undefined || (Array.isArray(v) && !v.length);
+  if (!empty) cacheSet(key, v);
+  return v;
+}
 
 function ok(data) { return { success: true, data }; }
 function fail(msg) { return { success: false, error: msg }; }
@@ -86,15 +107,17 @@ async function handleOverview(event) {
   }
 
   // 并行抓取八路数据（沪深300月K 带12小时缓存，多个股票共享）；ETF/LOF 跳过业绩预告
+  // 财务/研报/预告/月K 走实例级缓存：同一股票重复查看不再重复外网抓取
   const isFund = /^(51|56|58|15|16)/.test(code);
+  const bypass = event.refresh === true;   // 显式刷新：绕过子缓存，保持"刷新即最新"的既有行为
   const [quote, financeAnnualAll, financeReportsAll, dividendRaw, consensus, earningsForecast, monthlyCloses, indexCloses] = await Promise.all([
-    ds.getQuote(code, market).catch(() => null),
-    ds.getFinanceMain(code, 1).catch(() => []),   // 按年度
-    ds.getFinanceMain(code, 0).catch(() => []),   // 按报告期
-    ds.getDividendHistory(code).catch(() => []),
-    ds.getAnalystConsensus(code).catch(() => null), // 机构一致预期（研报聚合）
-    isFund ? Promise.resolve(null) : ds.getEarningsForecast(code).catch(() => null), // 业绩预告（净利前瞻）
-    ds.getMonthlyCloses(code, market, 66).catch(() => null), // 月末收盘价（股息率曲线）
+    cachedCall('q:' + code, 60 * 1000, () => ds.getQuote(code, market), bypass).catch(() => null),   // 与 quote 接口共享 60s 缓存
+    cachedCall('fin:' + code + ':1', FIN_TTL, () => ds.getFinanceMain(code, 1), bypass).catch(() => []),   // 按年度
+    cachedCall('fin:' + code + ':0', FIN_TTL, () => ds.getFinanceMain(code, 0), bypass).catch(() => []),   // 按报告期
+    ds.getDividendHistory(code).catch(() => []),   // 分红含未实施预案，保持实时
+    cachedCall('cons:' + code, 6 * 3600 * 1000, () => ds.getAnalystConsensus(code), bypass).catch(() => null), // 机构一致预期
+    isFund ? Promise.resolve(null) : cachedCall('fc:' + code, 6 * 3600 * 1000, () => ds.getEarningsForecast(code), bypass).catch(() => null), // 业绩预告
+    cachedCall('mc:' + code, 6 * 3600 * 1000, () => ds.getMonthlyCloses(code, market, 66), bypass).catch(() => null), // 月末收盘价
     getIndexCloses(),                              // 沪深300月末收盘（Beta基准）
   ]);
 
@@ -111,6 +134,7 @@ async function handleOverview(event) {
   const payoutRatios = div.calcPayoutRatios(annualAgg, financeAnnualAll);
 
   // 年度视图合并（年度分红 + 派息率 + 当年净利），按时间由近到远排列
+  // 注意：records 仅后端计算用，不下发（降低 setData 体积）
   const annualView = annualAgg.slice(-6).map((a) => {
     const pr = payoutRatios.find((p) => p.year === a.year);
     return {
@@ -120,9 +144,21 @@ async function handleOverview(event) {
       payoutRatio: pr ? pr.payoutRatio : null,
       netProfit: pr ? pr.netProfit : null,
       yieldNow: quote.price ? +((a.perShare / quote.price) * 100).toFixed(2) : null, // 该年度分红/现价
-      records: a.records,
     };
   }).reverse();
+
+  // 财务字段瘦身：仅保留前端实际展示/诊断所需（原对象含十余个冗余字段）
+  const trimFinance = (f) => f ? {
+    reportDate: f.reportDate,
+    reportType: f.reportType || '',
+    revenue: f.revenue,
+    revenueYoy: f.revenueYoy,
+    parentNetProfit: f.parentNetProfit,
+    netProfitYoy: f.netProfitYoy,
+    roeWeighted: f.roeWeighted,
+    eps: f.eps,
+    perUnassignProfit: f.perUnassignProfit,
+  } : f;
 
   const ttmYield = quote.price && ttm.perShare > 0 ? +((ttm.perShare / quote.price) * 100).toFixed(2) : null;
 
@@ -180,8 +216,8 @@ async function handleOverview(event) {
       })),
     },
     finance: {
-      annual: financeAnnual.slice(0, 5),
-      latest: latestReport,
+      annual: financeAnnual.slice(0, 5).map(trimFinance),
+      latest: trimFinance(latestReport),
     },
     consensus: consensus ? {           // 机构一致预期摘要（可能为 null：无研报覆盖）
       count: consensus.count,
@@ -320,14 +356,9 @@ async function handleCheckAlerts(event) {
   return ok(out);
 }
 
-/** 财务数据 12h 缓存（黄金坑信号/体检共用，减少重复抓取） */
+/** 财务数据 4h 缓存（详情页/黄金坑信号/体检共用，减少重复抓取；财报按季度更新） */
 async function getFinanceCached(code, type) {
-  const ck2 = 'fin:' + code + ':' + type;
-  const cached = cacheGet(ck2, 12 * 3600 * 1000);
-  if (cached) return cached;
-  const list = await ds.getFinanceMain(code, type);
-  cacheSet(ck2, list);
-  return list;
+  return cachedCall('fin:' + code + ':' + type, FIN_TTL, () => ds.getFinanceMain(code, type));
 }
 
 /* ---------------- 指数/个股走势（分时/历史） ---------------- */
@@ -401,9 +432,19 @@ const TREASURY_10Y = {
 };
 
 /** 构建全市场 TTM 股息率数据集（估值快照 × 分红事件聚合，报告期口径与详情页一致） */
+let screenerBuilding = null;   // 并发去重：多个请求同时触发时只构建一次
 async function buildScreenerDataset() {
   const cached = cacheGet('scr:full', 12 * 3600 * 1000);
   if (cached) return cached;
+  if (screenerBuilding) return screenerBuilding;
+  screenerBuilding = buildScreenerDatasetOnce().then(
+    (ds) => { screenerBuilding = null; return ds; },
+    (e) => { screenerBuilding = null; throw e; }
+  );
+  return screenerBuilding;
+}
+
+async function buildScreenerDatasetOnce() {
 
   const [valuation, events] = await Promise.all([
     ds.getValuationSnapshot().catch(() => null),

@@ -380,7 +380,8 @@ function pushEps(map, year, val) {
  */
 async function getEarningsForecast(code) {
   const url = 'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_PUBLIC_OP_NEWPREDICT' +
-    '&columns=ALL&pageSize=30&sortColumns=NOTICE_DATE&sortTypes=-1&filter=' +
+    '&columns=SECURITY_CODE,PREDICT_FINANCE,PREDICT_AMT_LOWER,PREDICT_AMT_UPPER,INCREASE_JZ,PREDICT_TYPE,NOTICE_DATE,REPORT_DATE,PREYEAR_SAME_PERIOD' +
+    '&pageSize=20&sortColumns=NOTICE_DATE&sortTypes=-1&filter=' +
     encodeURIComponent('(SECURITY_CODE="' + code + '")');
   const text = await httpGet(url, { headers: { Referer: 'https://data.eastmoney.com/' }, timeout: 5000 });
   const j = JSON.parse(text);
@@ -810,8 +811,12 @@ async function getMarketDividendEvents(days) {
 /* ---------------- 10. 分红送配历史（东财 datacenter） ---------------- */
 
 async function getDividendHistory(code) {
+  // 只取所需列（东财 ALL 含数十个冗余字段，实测响应体积可减半）
+  const cols = 'SECURITY_CODE,SECURITY_NAME_ABBR,PRETAX_BONUS_RMB,BONUS_RATIO,IT_RATIO,' +
+    'PLAN_NOTICE_DATE,EQUITY_RECORD_DATE,EX_DIVIDEND_DATE,REPORT_DATE,ASSIGN_PROGRESS,' +
+    'IMPL_PLAN_PROFILE,TOTAL_SHARES,BASIC_EPS,PER_UNASSIGN_PROFIT';
   const url = 'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_SHAREBONUS_DET' +
-    '&columns=ALL&filter=' + encodeURIComponent('(SECURITY_CODE="' + code + '")') +
+    '&columns=' + cols + '&filter=' + encodeURIComponent('(SECURITY_CODE="' + code + '")') +
     '&pageSize=100&pageNumber=1&sortColumns=PLAN_NOTICE_DATE&sortTypes=-1';
   const j = await getJSON(url, { Referer: 'https://data.eastmoney.com/' });
   const rows = (j && j.result && j.result.data) || [];
@@ -843,7 +848,8 @@ async function getExDividendCalendar(days) {
   const fmt = (dt) => dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
   const filter = "(EX_DIVIDEND_DATE>='" + fmt(start) + "')(EX_DIVIDEND_DATE<='" + fmt(end) + "')";
   const url = 'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_SHAREBONUS_DET' +
-    '&columns=ALL&filter=' + encodeURIComponent(filter) +
+    '&columns=SECURITY_CODE,SECURITY_NAME_ABBR,PRETAX_BONUS_RMB,EX_DIVIDEND_DATE,ASSIGN_PROGRESS,TOTAL_SHARES' +
+    '&filter=' + encodeURIComponent(filter) +
     '&pageSize=500&pageNumber=1&sortColumns=EX_DIVIDEND_DATE&sortTypes=1';
   const j = await getJSON(url, { Referer: 'https://data.eastmoney.com/' });
   const rows = (j && j.result && j.result.data) || [];

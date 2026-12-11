@@ -47,6 +47,8 @@ Page({
   onShow() {
     if (this._loadedOnce) this.loadSpot();   // 从其他页面返回时立即刷新
     this._loadedOnce = true;
+    // onHide 会清理轮询定时器，返回页面时恢复（否则再次进入将停止刷新）
+    if (!this._timer) this._timer = setInterval(() => this.loadSpot(), 30000);
   },
 
   onHide() {
@@ -189,7 +191,7 @@ Page({
     idx = Math.max(0, Math.min(pts.length - 1, idx));
     if (this._gCrossIdx === idx) return;
     this._gCrossIdx = idx;
-    this.drawGold();
+    this.drawGoldThrottled();
 
     const p = pts[idx];
     const time = this.data.goldMode === 'minute' ? p.t : p.d.slice(5);   // 分时 HH:MM / 日K MM-DD
@@ -200,6 +202,14 @@ Page({
     if (this._gCrossIdx === undefined || this._gCrossIdx === null) return;
     this._gCrossIdx = null;
     this.setData({ press: null });
+    this.drawGold();
+  },
+
+  /** 滑动重绘节流：30fps 上限，避免触摸高频重绘整条曲线 */
+  drawGoldThrottled() {
+    const now = Date.now();
+    if (now - (this._gDrawTs || 0) < 32) return;
+    this._gDrawTs = now;
     this.drawGold();
   },
 
