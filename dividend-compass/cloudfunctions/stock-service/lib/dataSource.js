@@ -840,6 +840,35 @@ async function getDividendHistory(code) {
   }));
 }
 
+/** 近 N 天分红预案/实施公告（东财 datacenter，按公告日倒序；列裁剪降低体积） */
+async function getDividendNews(days, limit) {
+  const start = new Date(Date.now() - (days || 7) * 24 * 3600 * 1000);
+  const fmt = (dt) => dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+  const filter = "(PLAN_NOTICE_DATE>='" + fmt(start) + "')";
+  const cols = 'SECURITY_CODE,SECURITY_NAME_ABBR,PRETAX_BONUS_RMB,PLAN_NOTICE_DATE,REPORT_DATE,' +
+    'ASSIGN_PROGRESS,IMPL_PLAN_PROFILE,EX_DIVIDEND_DATE';
+  const url = 'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_SHAREBONUS_DET' +
+    '&columns=' + cols + '&filter=' + encodeURIComponent(filter) +
+    '&pageSize=' + (limit || 50) + '&pageNumber=1&sortColumns=PLAN_NOTICE_DATE&sortTypes=-1';
+  const text = await httpGet(url, { headers: { Referer: 'https://data.eastmoney.com/' }, timeout: 8000 });
+  const j = JSON.parse(text);
+  const rows = (j && j.result && j.result.data) || [];
+  return rows
+    .filter((r) => /^\d{6}$/.test(String(r.SECURITY_CODE)) && r.PRETAX_BONUS_RMB > 0)
+    .map((r) => ({
+      key: r.SECURITY_CODE + '-' + String(r.PLAN_NOTICE_DATE || '').slice(0, 10) + '-' + String(r.REPORT_DATE || '').slice(0, 10),
+      code: r.SECURITY_CODE,
+      name: r.SECURITY_NAME_ABBR || r.SECURITY_CODE,
+      per10: r.PRETAX_BONUS_RMB,
+      perShare: +(r.PRETAX_BONUS_RMB / 10).toFixed(4),
+      planNoticeDate: (r.PLAN_NOTICE_DATE || '').slice(0, 10),
+      reportDate: (r.REPORT_DATE || '').slice(0, 10),
+      progress: r.ASSIGN_PROGRESS || '',
+      exDate: (r.EX_DIVIDEND_DATE || '').slice(0, 10) || null,
+      profile: r.IMPL_PLAN_PROFILE || '',
+    }));
+}
+
 /** 全市场未来 N 天除权除息日程（东财 datacenter，按除息日升序，仅现金分红） */
 async function getExDividendCalendar(days) {
   const start = new Date();
@@ -883,6 +912,7 @@ module.exports = {
   getValuationSnapshot: withRetry(getValuationSnapshot, 1),
   getMarketDividendEvents: withRetry(getMarketDividendEvents, 1),
   getDividendHistory: withRetry(getDividendHistory, 2),
+  getDividendNews: getDividendNews,
   getGoldSpot: withRetry(getGoldSpot, 1),
   getGoldDaily: getGoldDaily,           // 双源（东财现货→新浪期货），失败由调用方降级
   getGoldMinute: withRetry(getGoldMinute, 1),

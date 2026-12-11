@@ -12,6 +12,7 @@ Page({
     favError: '',
     recent: [],
     briefItems: [],
+    dividendNews: [],    // 今日分红动态（近7天预案/实施公告）
     alertHits: [],
     alertHitsText: '',
     gold: null,         // 上海金（首页金价入口）
@@ -159,6 +160,7 @@ Page({
       items.push({ label: '7日除息', val: d.exWeekCount + ' 只', cls: '' });
       this.setData({
         briefItems: items,
+        dividendNews: (d.dividendNews && d.dividendNews.plans) || [],
         exTodayList: d.exTodayTop || [],
         exTodayCash: d.exTodayCash,
         gold: d.gold || null,

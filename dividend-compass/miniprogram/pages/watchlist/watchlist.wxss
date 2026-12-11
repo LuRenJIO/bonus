@@ -86,6 +86,15 @@
 .wl-left { flex: 1; }
 .wl-name { font-size: 30rpx; font-weight: 500; }
 .wl-code { font-size: 22rpx; color: var(--text-dim); margin-top: 4rpx; }
+.wl-metrics {
+  font-size: 21rpx;
+  color: var(--gold);
+  margin-top: 4rpx;
+  max-width: 420rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .wl-right {
   display: flex;
   flex-direction: column;

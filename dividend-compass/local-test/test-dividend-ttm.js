@@ -120,5 +120,30 @@ console.log('\n== 7. 季度枚举 ==');
   assert(JSON.stringify(q4) === JSON.stringify(['2026-12-31', '2026-09-30']), '锚=年报取2季: ' + JSON.stringify(q4));
 }
 
+// ---------- 8. 组合页每股分红统计（近5年/股息增长） ----------
+console.log('\n== 8. 组合页每股分红统计 ==');
+{
+  const raw = [
+    mk('2021-12-31', '2022-06-10', 10.0),   // 2021 年报 1.0
+    mk('2022-12-31', '2023-06-10', 12.0),   // 2022 年报 1.2
+    mk('2023-06-30', '2023-09-15', 5.0),    // 2023 中报 0.5
+    mk('2023-12-31', '2024-06-10', 15.0),   // 2023 年报 1.5 → 2023 合计 2.0
+    mk('2024-12-31', '2025-06-10', 20.0),   // 2024 年报 2.0
+    mk('2025-06-30', '2025-09-15', 8.0),    // 2025 中报 0.8（未完年度）
+  ];
+  const { implemented } = div.parseDividends(raw, '2026-01-15');
+  const s = div.annualDpsStats(implemented, '2026-01-15');
+  assert(s.latestYear === 2024, '最新完整年度=2024: ' + s.latestYear);
+  assert(Math.abs(s.cum5y - 6.2) < 0.0001, '近5年每股累计=1.0+1.2+2.0+2.0=6.2: ' + s.cum5y);
+  assert(s.dpsGrowth === 0, '2024 vs 2023 股息同比 0%: ' + s.dpsGrowth);
+  assert(s.divYears === 5, '历史分红年度数=5: ' + s.divYears);
+
+  const raw2 = raw.concat([mk('2025-12-31', '2026-06-10', 16.0)]);   // 2025 年报 1.6 → 2025 合计 2.4
+  const { implemented: imp2 } = div.parseDividends(raw2, '2026-12-31');
+  const s2 = div.annualDpsStats(imp2, '2026-12-31');
+  assert(s2.latestYear === 2025, '最新完整年度=2025: ' + s2.latestYear);
+  assert(s2.dpsGrowth !== null && Math.abs(s2.dpsGrowth - 20) < 0.01, '2025 vs 2024 股息同比 +20%: ' + s2.dpsGrowth);
+}
+
 console.log('\n========== TTM 专项: ' + pass + ' 通过, ' + fail + ' 失败 ==========');
 process.exit(fail ? 1 : 0);

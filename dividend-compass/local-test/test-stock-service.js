@@ -278,6 +278,12 @@ function assert(cond, msg) {
         + (it.nextEx ? ' · ' + (it.nextEx.daysLeft === 0 ? '今日除息' : it.nextEx.daysLeft + '天后除息') : '')
         + (it.pendingAmount > 0 ? ' · 待收' + it.pendingAmount + '元' : ''));
     });
+    // 收息深化字段（成本股息率 / 近5年每股分红 / 股息工资同比）
+    const mt = r.data.items.find((it) => it.code === '600519');
+    assert(mt && mt.costYield > 0, '持仓成本股息率: ' + (mt && mt.costYield) + '%');
+    assert(mt && mt.cumDiv5y > 0, '近5年每股累计分红: ' + (mt && mt.cumDiv5y) + '元');
+    assert(s.weightedCostYield > 0, '组合加权成本股息率: ' + s.weightedCostYield + '%');
+    assert(s.dpsGrowth === null || typeof s.dpsGrowth === 'number', '组合股息工资同比字段有效: ' + s.dpsGrowth);
     // 现金流月历（新增）
     const cf = r.data.cashflow;
     assert(cf && cf.months && cf.months.length === 12, '现金流月历12个月: ' + (cf && cf.months ? cf.months.length : '无'));
@@ -308,6 +314,8 @@ function assert(cond, msg) {
     assert(d.exTodayCash === null || d.exTodayCash >= 0, '今日派现(亿): ' + d.exTodayCash);
     d.exTodayTop.forEach((x) => assert(/^\d{6}$/.test(x.code) && x.perShare > 0, '除息股字段完整'));
     assert(d.exTodayTop.length <= 50, '弹层列表 ≤50 条');
+    assert(d.dividendNews && Array.isArray(d.dividendNews.plans), '今日分红动态 plans 数组');
+    assert(d.dividendNews.count >= d.dividendNews.plans.length, '预案总数 ≥ 展示条数: ' + d.dividendNews.count + '/' + d.dividendNews.plans.length);
     console.log('  中证红利 ' + d.csiDividend.changePercent + '% · 沪深300 ' + d.hs300.changePercent + '% · 上证 ' + d.shIndex.changePercent + '%');
     console.log('  今日除息 ' + d.exTodayCount + ' 只 · 派现 ' + d.exTodayCash + ' 亿 · 7日 ' + d.exWeekCount + ' 只 · 弹层列表 ' + d.exTodayTop.length + ' 条');
     pass++;
@@ -390,6 +398,10 @@ function assert(cond, msg) {
     const r2 = await fn.main({ action: 'screener', minYield: 4, page: 2, pageSize: 10 });
     assert(r2.success && r2.data.rows.length > 0, '第2页有数据(' + r2.data.rows.length + '条)');
     assert(r2.data.rows[0].ttmYield <= d.rows[d.rows.length - 1].ttmYield, '翻页衔接正确');
+    // 自选红利指标（复用筛选器数据集）
+    const wm = await fn.main({ action: 'watchMetrics', codes: ['600519', '600900', '518880'] });
+    assert(wm.success && wm.data.ready === true, 'watchMetrics 数据集就绪');
+    assert(wm.data.rows.length >= 1 && wm.data.rows[0].ttmYield > 0, '自选红利指标字段有效: ' + (wm.data.rows[0] && wm.data.rows[0].ttmYield + '%'));
     pass++;
   } catch (e) { console.log('  ✗ ' + e.message); fail++; }
 

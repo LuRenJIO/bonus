@@ -62,6 +62,35 @@
       </view>
     </view>
 
+    <!-- 今日分红动态：近7天分红预案/实施公告 -->
+    <view class="card news-card" wx:if="{{dividendNews.length}}">
+      <view class="card-title">
+        <text>今日分红动态</text>
+        <text class="sub link-gold" bindtap="goCalendar">分红日历 ›</text>
+      </view>
+      <view
+        class="news-row"
+        wx:for="{{dividendNews}}"
+        wx:key="key"
+        data-code="{{item.code}}"
+        data-name="{{item.name}}"
+        bindtap="goStock"
+        hover-class="press"
+      >
+        <view class="news-main">
+          <view class="news-head">
+            <text class="news-name">{{item.name}}</text>
+            <text class="news-code num">{{item.code}}</text>
+          </view>
+          <text class="news-plan">{{item.profile || ('10派' + item.per10 + '元')}}</text>
+        </view>
+        <view class="news-meta">
+          <text class="news-tag">{{item.progress}}</text>
+          <text class="news-date num">{{item.planNoticeDate}}</text>
+        </view>
+      </view>
+    </view>
+
     <!-- 免责声明 -->
     <view class="disclaimer">
       <text class="dc-text">ⓘ 数据与内容仅供参考，不构成投资建议 · 股市有风险，投资需谨慎</text>

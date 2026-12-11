@@ -30,6 +30,7 @@ Page({
         exTodayCount: brief.exTodayCount || 0,
         exCash: brief.exTodayCash !== null && brief.exTodayCash !== undefined ? brief.exTodayCash + ' 亿' : '--',
         csiText: brief.csiDividend ? (brief.csiDividend.changePercent > 0 ? '+' : '') + brief.csiDividend.changePercent + '%' : '--',
+        planCount: brief.dividendNews ? (brief.dividendNews.count || 0) : 0,
       } : null;
       const goldSummary = gold && gold.shanghai ? {
         price: gold.shanghai.price,

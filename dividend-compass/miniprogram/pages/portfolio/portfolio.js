@@ -8,6 +8,12 @@ Page({
     error: '',
     holdings: [],       // 持仓（含云函数计算的行情/股息字段）
     summary: null,      // 组合汇总
+    viewMode: 'advanced', // advanced=红利进阶 | pension=养老视角
+    goal: null,           // {annualGoal, monthlyExpense}
+    goalPercent: 0,
+    goalGap: 0,
+    coverMonths: null,
+    yearsToGoal: null,
     // 添加持仓表单
     showForm: false,
     keyword: '',
@@ -32,9 +38,19 @@ Page({
   async loadPortfolio() {
     if (!this.data.holdings.length) this.setData({ loading: true, error: '' });
     try {
-      const list = await util.callFavorites('holdingList');
+      const [list, profile] = await Promise.all([
+        util.callFavorites('holdingList'),
+        util.callFavorites('userProfile').catch(() => null),
+      ]);
+      const settings = (profile && profile.settings) || {};
+      this._settings = settings;
+      const goal = settings.incomeGoal && settings.incomeGoal.annualGoal ? settings.incomeGoal : null;
       if (!list.length) {
-        this.setData({ loading: false, error: '', holdings: [], summary: null, cashflow: null });
+        this.setData({
+          loading: false, error: '', holdings: [], summary: null, cashflow: null,
+          goal: goal,
+          goalPercent: 0, goalGap: 0, coverMonths: null, yearsToGoal: null,
+        });
         return;
       }
       const d = await util.callService('portfolio', {
@@ -55,14 +71,111 @@ Page({
         cf.confirmedSum = +cf.months.reduce((s, m) => s + m.confirmed, 0).toFixed(2);
         cf.estimatedSum = +cf.months.reduce((s, m) => s + m.estimated, 0).toFixed(2);
       }
-      this.setData({
-        loading: false, error: '',
-        holdings: d.items || [],
-        summary: d.summary || null,
-        cashflow: cf,
+      const summary = d.summary || null;
+      if (summary) {
+        if (summary.weightedCostYield === undefined) summary.weightedCostYield = null;
+        if (summary.dpsGrowth === undefined) summary.dpsGrowth = null;
+      }
+      const items = d.items || [];
+      items.forEach((it) => {
+        if (it.costYield === undefined) it.costYield = null;
+        if (it.cumDiv5y === undefined) it.cumDiv5y = 0;
+        if (it.dpsGrowth === undefined) it.dpsGrowth = null;
       });
+      this.setData(Object.assign({
+        loading: false, error: '',
+        holdings: items,
+        summary: summary,
+        cashflow: cf,
+        goal: goal,
+      }, this.computeGoal(goal, summary)));
     } catch (e) {
       this.setData({ loading: false, error: e.message || '加载失败' });
+    }
+  },
+
+  /* ---------- 视角切换：红利进阶（默认）/ 养老视角 ---------- */
+  onSwitchView(e) {
+    const mode = e.currentTarget.dataset.mode === 'pension' ? 'pension' : 'advanced';
+    if (mode === this.data.viewMode) return;
+    this.setData({ viewMode: mode });
+  },
+
+  /* ---------- 收息目标（养老视角） ---------- */
+  computeGoal(goal, summary) {
+    const empty = { goalPercent: 0, goalGap: 0, coverMonths: null, yearsToGoal: null };
+    if (!goal || !(goal.annualGoal > 0) || !summary) return empty;
+    const current = summary.expectedAnnual || 0;
+    const percent = Math.min(100, Math.round((current / goal.annualGoal) * 100));
+    const gap = +Math.max(0, goal.annualGoal - current).toFixed(2);
+    const coverMonths = goal.monthlyExpense > 0 ? +(current / 12 / goal.monthlyExpense).toFixed(1) : null;
+    let yearsToGoal = null;
+    if (gap <= 0) {
+      yearsToGoal = 0;
+    } else if (current > 0 && summary.dpsGrowth !== null && summary.dpsGrowth !== undefined && isFinite(summary.dpsGrowth)) {
+      const gr = Math.min(0.15, Math.max(0, summary.dpsGrowth / 100));
+      if (gr > 0) yearsToGoal = +(Math.log(goal.annualGoal / current) / Math.log(1 + gr)).toFixed(1);
+    }
+    return { goalPercent: percent, goalGap: gap, coverMonths: coverMonths, yearsToGoal: yearsToGoal };
+  },
+
+  async openGoalEditor() {
+    const cur = this.data.goal || {};
+    let r1;
+    try {
+      r1 = await wx.showModal({
+        title: '年度收息目标',
+        content: '设定希望一年收到的税前股息总额（元）',
+        editable: true,
+        placeholderText: cur.annualGoal ? '当前 ' + cur.annualGoal + '，输入新目标' : '如 30000',
+        confirmText: '下一步',
+      });
+    } catch (e) { return; }
+    if (!r1.confirm) return;
+    const annualGoal = parseFloat(r1.content);
+    if (!(annualGoal > 0)) {
+      wx.showToast({ title: '请输入大于 0 的金额', icon: 'none' });
+      return;
+    }
+    let monthlyExpense = cur.monthlyExpense || null;   // 取消第二步时保留原支出设置
+    try {
+      const r2 = await wx.showModal({
+        title: '每月生活支出（可跳过）',
+        content: '用于计算"息覆生活"可覆盖的月数，仅作个人记录',
+        editable: true,
+        placeholderText: cur.monthlyExpense ? '当前 ' + cur.monthlyExpense + '，可修改' : '如 5000，留空跳过',
+        confirmText: '保存',
+      });
+      if (r2.confirm) {
+        if (r2.content) {
+          const v = parseFloat(r2.content);
+          if (!(v > 0)) {
+            wx.showToast({ title: '支出金额格式不正确', icon: 'none' });
+            return;
+          }
+          monthlyExpense = v;
+        } else {
+          monthlyExpense = null;   // 明确留空 = 不计算覆盖月数
+        }
+      }
+    } catch (e) { /* 取消或异常：保留原设置 */ }
+    await this.saveGoal(annualGoal, monthlyExpense);
+  },
+
+  async saveGoal(annualGoal, monthlyExpense) {
+    const settings = Object.assign({}, this._settings || {});
+    settings.incomeGoal = {
+      annualGoal: +annualGoal,
+      monthlyExpense: monthlyExpense || null,
+      updatedAt: Date.now(),
+    };
+    try {
+      await util.callFavorites('userSet', { patch: { settings: settings } });
+      this._settings = settings;
+      this.setData(Object.assign({ goal: settings.incomeGoal }, this.computeGoal(settings.incomeGoal, this.data.summary)));
+      wx.showToast({ title: '目标已保存', icon: 'success' });
+    } catch (e) {
+      wx.showToast({ title: e.message || '保存失败', icon: 'none' });
     }
   },
 

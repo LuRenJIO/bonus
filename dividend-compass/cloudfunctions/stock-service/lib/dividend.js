@@ -191,6 +191,46 @@ function latestFullYear(annualAgg) {
 }
 
 /**
+ * 每股分红历史统计（组合页收息深化用）
+ * 口径：仅已实施现金分红，按报告期归属年聚合；"完整年度"= 含年报（12-31 报告期）记录的最后一年
+ * @returns {latestYear, cum5y, dpsGrowth, divYears}
+ *   cum5y    近5个完整年度每股现金分红合计（不含当年未完整年度）
+ *   dpsGrowth 最近两个连续完整年度的每股分红同比（%），缺失为 null
+ *   divYears 历史有现金分红的年度数
+ */
+function annualDpsStats(implemented, now) {
+  const todayStr = toDateStr(now || new Date());
+  const yearMap = {};
+  (implemented || []).forEach((it) => {
+    if (!it.hasCash || !(it.perShare > 0) || !it.bonusYear) return;
+    if (it.exDate && it.exDate > todayStr) return;
+    const y = it.bonusYear;
+    if (!yearMap[y]) yearMap[y] = { perShare: 0, hasAnnual: false };
+    yearMap[y].perShare += it.perShare;
+    if (it.reportDate && String(it.reportDate).slice(5, 7) === '12') yearMap[y].hasAnnual = true;
+  });
+  const years = Object.keys(yearMap).map(Number).sort((a, b) => a - b);
+  if (!years.length) return { latestYear: null, cum5y: 0, dpsGrowth: null, divYears: 0 };
+
+  const withAnnual = years.filter((y) => yearMap[y].hasAnnual);
+  const latestYear = withAnnual.length ? withAnnual[withAnnual.length - 1] : years[years.length - 1];
+  const completeYears = years.filter((y) => y <= latestYear).slice(-5);
+  const cum5y = completeYears.reduce((s, y) => s + yearMap[y].perShare, 0);
+
+  let dpsGrowth = null;
+  const prev = yearMap[latestYear - 1];
+  if (prev && prev.perShare > 0) {
+    dpsGrowth = +((yearMap[latestYear].perShare / prev.perShare - 1) * 100).toFixed(2);
+  }
+  return {
+    latestYear,
+    cum5y: +cum5y.toFixed(4),
+    dpsGrowth,
+    divYears: years.length,
+  };
+}
+
+/**
  * 股息率曲线时序：各月末 TTM 股息率 + 预期股息率点
  * 口径与核心 TTM 一致（报告期口径）：各月末以"该月末前已实施分红"重算 TTM（锚随历史时点滚动）
  * @param implemented parseDividends 结果（降序，内部转升序）
@@ -281,4 +321,4 @@ function upcomingDividends(rawList, days, now) {
   return withDate.concat(noDate).slice(0, 10);
 }
 
-module.exports = { parseDividends, calcTTMDividend, calcTTMByReport, windowTTM, quarterReports, aggregateAnnual, calcPayoutRatios, latestFullYear, calcYieldSeries, yieldPercentile, upcomingDividends, toDateStr };
+module.exports = { parseDividends, calcTTMDividend, calcTTMByReport, windowTTM, quarterReports, aggregateAnnual, calcPayoutRatios, latestFullYear, annualDpsStats, calcYieldSeries, yieldPercentile, upcomingDividends, toDateStr };

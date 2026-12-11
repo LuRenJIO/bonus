@@ -31,6 +31,27 @@
 }
 
 /* 汇总卡 */
+.pf-tabs {
+  display: flex;
+  margin: 20rpx 24rpx 0;
+  padding: 6rpx;
+  background: var(--card);
+  border: 1rpx solid var(--border);
+  border-radius: 999rpx;
+}
+.pf-tab {
+  flex: 1;
+  text-align: center;
+  padding: 12rpx 0;
+  font-size: 24rpx;
+  color: var(--text-sub);
+  border-radius: 999rpx;
+}
+.pf-tab.active {
+  background: var(--gold-bg);
+  color: var(--gold);
+  font-weight: 600;
+}
 .pf-sum { background: linear-gradient(160deg, rgba(212, 169, 78, 0.10), var(--card) 55%); }
 .pf-sum-main { text-align: center; padding: 10rpx 0 24rpx; }
 .pf-sum-label { font-size: 22rpx; color: var(--text-sub); }
@@ -41,6 +62,36 @@
 .ps-item { flex: 1; display: flex; flex-direction: column; align-items: center; }
 .ps-val { font-size: 30rpx; font-weight: 700; }
 .ps-label { font-size: 20rpx; color: var(--text-dim); margin-top: 6rpx; }
+.pf-chips { display: flex; flex-wrap: wrap; gap: 12rpx; margin-top: 18rpx; }
+.pf-chip {
+  font-size: 21rpx;
+  color: var(--text-sub);
+  background: var(--card-hover);
+  border-radius: 8rpx;
+  padding: 6rpx 14rpx;
+}
+
+/* 养老视角：收息目标 */
+.goal-card { background: linear-gradient(160deg, rgba(212, 169, 78, 0.12), var(--card) 55%); }
+.goal-hero { display: flex; align-items: baseline; justify-content: center; padding: 8rpx 0 18rpx; }
+.goal-num { font-size: 56rpx; font-weight: 700; }
+.goal-unit { font-size: 22rpx; color: var(--text-sub); margin-left: 8rpx; }
+.goal-bar {
+  height: 14rpx;
+  background: var(--card-hover);
+  border-radius: 7rpx;
+  overflow: hidden;
+}
+.goal-fill {
+  height: 100%;
+  background: var(--gold-grad);
+  border-radius: 7rpx;
+  transition: width 0.3s ease;
+}
+.goal-meta { font-size: 22rpx; color: var(--text-sub); margin-top: 12rpx; }
+.goal-note { font-size: 19rpx; color: var(--text-dim); margin-top: 12rpx; line-height: 1.6; }
+.no-goal-tip { text-align: center; font-size: 24rpx; color: var(--text-dim); padding: 30rpx 0; }
+.pf-metrics { font-size: 21rpx; color: var(--gold); margin-top: 6rpx; line-height: 1.5; }
 
 /* 现金流月历 */
 .cf-chart {

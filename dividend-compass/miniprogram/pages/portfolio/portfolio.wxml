@@ -20,6 +20,12 @@
 
   <!-- 组合视图 -->
   <block wx:else>
+    <!-- 视角切换：默认进阶红利，养老目标在二级 -->
+    <view class="pf-tabs">
+      <view class="pf-tab {{viewMode === 'advanced' ? 'active' : ''}}" data-mode="advanced" bindtap="onSwitchView">红利进阶</view>
+      <view class="pf-tab {{viewMode === 'pension' ? 'active' : ''}}" data-mode="pension" bindtap="onSwitchView">养老视角</view>
+    </view>
+
     <!-- 汇总卡 -->
     <view class="card pf-sum">
       <view class="pf-sum-main">
@@ -45,6 +51,39 @@
           <text class="ps-label">持仓只数</text>
         </view>
       </view>
+      <view class="pf-chips" wx:if="{{viewMode === 'advanced' && (summary.weightedCostYield !== null || summary.dpsGrowth !== null)}}">
+        <view class="pf-chip" wx:if="{{summary.weightedCostYield !== null}}">
+          成本股息率 <text class="num gold-text">{{summary.weightedCostYield}}%</text>
+        </view>
+        <view class="pf-chip" wx:if="{{summary.dpsGrowth !== null}}">
+          股息工资同比 <text class="num {{summary.dpsGrowth >= 0 ? 'up' : 'down'}}">{{summary.dpsGrowth > 0 ? '+' : ''}}{{summary.dpsGrowth}}%</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 养老视角：收息目标 / 息覆生活 -->
+    <view class="card goal-card" wx:if="{{viewMode === 'pension'}}">
+      <view class="card-title">
+        <text>收息目标 · 息覆生活</text>
+        <text class="sub link-gold" bindtap="openGoalEditor">{{goal ? '修改' : '设置'}}</text>
+      </view>
+      <block wx:if="{{goal && goal.annualGoal}}">
+        <view class="goal-hero">
+          <text class="goal-num num gold-text">{{summary.expectedAnnual}}</text>
+          <text class="goal-unit">元 / 年（预计）</text>
+        </view>
+        <view class="goal-bar">
+          <view class="goal-fill" style="width: {{goalPercent}}%"></view>
+        </view>
+        <view class="goal-meta">
+          目标 {{goal.annualGoal}} 元 · 已达成 {{goalPercent}}%
+          <block wx:if="{{goalGap > 0}}"> · 还差 {{goalGap}} 元/年</block>
+        </view>
+        <view class="goal-meta" wx:if="{{goal.monthlyExpense}}">预计可覆盖 {{coverMonths}} 个月生活支出</view>
+        <view class="goal-meta" wx:if="{{yearsToGoal !== null}}">{{yearsToGoal === 0 ? '已达成目标' : '按当前股息增速，约 ' + yearsToGoal + ' 年达成'}}</view>
+        <view class="goal-note">按当前持仓与 TTM 分红测算，仅供参考；目标仅用于个人记录，不构成投资建议</view>
+      </block>
+      <view wx:else class="no-goal-tip">设定年度收息目标，看看股息何时覆盖生活开支</view>
     </view>
 
     <!-- 现金流月历 -->
@@ -99,6 +138,11 @@
             {{item.shares}}股<block wx:if="{{item.cost}}"> · 成本{{item.cost}}元</block>
             <block wx:if="{{item.pendingAmount > 0}}"> · 待收{{item.pendingAmount}}元</block>
           </view>
+          <view class="pf-metrics" wx:if="{{item.costYield !== null || item.cumDiv5y > 0}}">
+            成本股息率 {{item.costYield === null ? '--' : item.costYield + '%'}}
+            · 近5年每股分红 {{item.cumDiv5y}}元
+            <block wx:if="{{item.dpsGrowth !== null}}"> · 股息工资 {{item.dpsGrowth > 0 ? '+' : ''}}{{item.dpsGrowth}}%</block>
+          </view>
         </view>
         <view class="pf-mid">
           <view class="pf-price num">{{item.price === null ? '--' : item.price}}</view>
@@ -110,7 +154,7 @@
         </view>
         <view class="pf-del" data-code="{{item.code}}" data-name="{{item.name}}" catchtap="onRemove">✕</view>
       </view>
-      <view class="pf-note">"今年已收"为税前口径（今年内除息的分红×持股数）；股息率为TTM口径</view>
+      <view class="pf-note">"今年已收"为税前口径（今年内除息的分红×持股数）；股息率为TTM口径；近5年每股分红与股息工资为每股口径</view>
     </view>
   </block>
 

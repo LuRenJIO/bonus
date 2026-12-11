@@ -57,6 +57,7 @@
         <view class="wl-left">
           <view class="wl-name">{{item.name}}</view>
           <view class="wl-code num">{{item.market}} {{item.code}}</view>
+          <view class="wl-metrics" wx:if="{{item.infoText}}">{{item.infoText}}</view>
         </view>
         <view class="wl-right">
           <view class="wl-price num">{{item.price || '--'}}</view>
@@ -82,6 +83,7 @@
         <view class="wl-left">
           <view class="wl-name">{{item.name}}</view>
           <view class="wl-code num">{{item.market}} {{item.code}}</view>
+          <view class="wl-metrics" wx:if="{{item.infoText}}">{{item.infoText}}</view>
         </view>
         <view class="wl-right">
           <view class="wl-price num">{{item.price || '--'}}</view>

@@ -41,6 +41,7 @@
       <view class="mod-foot" wx:if="{{stockSummary}}">
         <text class="mchip">今日除息 {{stockSummary.exTodayCount}} 只</text>
         <text class="mchip">派现 {{stockSummary.exCash}}</text>
+        <text class="mchip g" wx:if="{{stockSummary.planCount}}">预案 {{stockSummary.planCount}} 家</text>
         <text class="mchip g">中证红利 {{stockSummary.csiText}}</text>
       </view>
     </view>

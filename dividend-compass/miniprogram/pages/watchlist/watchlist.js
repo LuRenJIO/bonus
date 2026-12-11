@@ -19,6 +19,10 @@ Page({
     this.load().then(() => wx.stopPullDownRefresh());
   },
 
+  onUnload() {
+    if (this._retryTimer) { clearTimeout(this._retryTimer); this._retryTimer = null; }
+  },
+
   async load() {
     this.setData({ loading: true, error: '' });
     try {
@@ -35,20 +39,82 @@ Page({
       }
       const qMap = {};
       quotes.forEach((q) => { qMap[q.code] = q; });
-      const enriched = arr.map((it) => Object.assign({}, it, {
-        price: it.isGold ? it.price : (qMap[it.code] ? qMap[it.code].price : null),
-        changePercent: it.isGold ? it.changePercent : (qMap[it.code] ? qMap[it.code].changePercent : null),
-        isEtf: !it.isGold && /^(51|15|56|58|16)/.test(it.code),   // 场内基金代码段
-      }));
+      // 红利指标（TTM股息率/PE/行业）：数据集未就绪时后台预热，本次先显示占位
+      let metrics = {};
+      let metricsReady = false;
+      try {
+        const m = await util.callService('watchMetrics', {
+          codes: codes.filter((c) => c.market !== 'GOLD').map((c) => c.code),
+        });
+        metricsReady = !!(m && m.ready);
+        ((m && m.rows) || []).forEach((r) => { metrics[r.code] = r; });
+      } catch (e) { /* 指标失败不影响行情列表 */ }
+      this._metrics = metrics;
+      this._metricsReady = metricsReady;
+
+      const enriched = arr.map((it) => {
+        const isEtf = !it.isGold && /^(51|15|56|58|16)/.test(it.code);
+        const row = Object.assign({}, it, {
+          price: it.isGold ? it.price : (qMap[it.code] ? qMap[it.code].price : null),
+          changePercent: it.isGold ? it.changePercent : (qMap[it.code] ? qMap[it.code].changePercent : null),
+          isEtf: isEtf,
+        });
+        row.infoText = this.buildInfoText(row, metrics, metricsReady);
+        return row;
+      });
+      const stocks = enriched.filter((x) => !x.isGold && !x.isEtf);
+      const etfs = enriched.filter((x) => x.isEtf);
       this.setData({
         loading: false,
         golds: enriched.filter((x) => x.isGold),
-        stocks: enriched.filter((x) => !x.isGold && !x.isEtf),
-        etfs: enriched.filter((x) => x.isEtf),
+        stocks: stocks,
+        etfs: etfs,
       });
+      // 数据集未就绪：3 秒后静默重试一次，不阻塞当前列表
+      if (!metricsReady && !this._metricRetry && (stocks.length || etfs.length)) {
+        this._metricRetry = 1;
+        this._retryTimer = setTimeout(() => this.fillMetrics(), 3000);
+      }
     } catch (e) {
       this.setData({ loading: false, error: e.message || '加载失败' });
     }
+  },
+
+  /** 单行红利指标文案 */
+  buildInfoText(it, metrics, metricsReady) {
+    if (!it || it.isGold) return '';
+    if (it.isEtf) return '场内基金 · 查看行情与走势';
+    const m = metrics && metrics[it.code];
+    if (!m) return metricsReady ? '股息率 -- · 暂无分红数据' : '股息率加载中…';
+    const parts = ['股息率 ' + (m.ttmYield === null || m.ttmYield === undefined ? '--' : m.ttmYield + '%')];
+    if (m.peTTM !== null && m.peTTM !== undefined && isFinite(m.peTTM)) parts.push('PE ' + Number(m.peTTM).toFixed(1));
+    if (m.board) parts.push(m.board);
+    return parts.join(' · ');
+  },
+
+  /** 数据集预热完成后补填指标（只更新文案，不重拉行情） */
+  async fillMetrics() {
+    const list = (this.data.stocks || []).concat(this.data.etfs || []);
+    if (!list.length) return;
+    try {
+      const m = await util.callService('watchMetrics', { codes: list.map((x) => x.code) });
+      if (!m || !m.ready) {
+        // 数据集仍在构建：最多再静默重试 2 次
+        if ((this._metricRetry || 0) < 2) {
+          this._metricRetry = (this._metricRetry || 0) + 1;
+          this._retryTimer = setTimeout(() => this.fillMetrics(), 5000);
+        }
+        return;
+      }
+      const map = {};
+      (m.rows || []).forEach((r) => { map[r.code] = r; });
+      this._metrics = map;
+      this._metricsReady = true;
+      const annotate = (arr) => (arr || []).map((it) => Object.assign({}, it, {
+        infoText: this.buildInfoText(it, map, true),
+      }));
+      this.setData({ stocks: annotate(this.data.stocks), etfs: annotate(this.data.etfs) });
+    } catch (e) { /* 静默 */ }
   },
 
   /* ---------- 管理模式：自定义排序 / 删除 ---------- */

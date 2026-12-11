@@ -265,12 +265,13 @@ async function handleHomeBrief() {
   if (cached) return ok(cached);
 
   const today = div.toDateStr(new Date());
-  const [sh, csi, hs300, cal7, gold] = await Promise.all([
+  const [sh, csi, hs300, cal7, gold, news] = await Promise.all([
     ds.getQuote('000001', 'SH').catch(() => null),   // 上证指数（大盘参照）
     ds.getQuote('000922', 'SH').catch(() => null),   // 中证红利指数
     ds.getQuote('000300', 'SH').catch(() => null),   // 沪深300指数
     ds.getExDividendCalendar(7).catch(() => []),
     ds.getGoldSpot().catch(() => null),              // 上海金（首页金价入口）
+    ds.getDividendNews(7, 50).catch(() => []),       // 近7天分红预案/实施公告
   ]);
 
   // 今日除息（按代码去重，防同股多条记录重复计派现）；7日除息总数
@@ -299,6 +300,10 @@ async function handleHomeBrief() {
       price: gold.shanghai.price,
       chgPct: gold.shanghai.chgPct === undefined ? null : gold.shanghai.chgPct,
     } : null,                                                        // 上海金（首页金价入口）
+    dividendNews: {
+      count: (news || []).length,
+      plans: (news || []).slice(0, 8),
+    },                                                               // 今日分红动态
   };
   cacheSet(ck, result);
   return ok(result);
@@ -519,6 +524,36 @@ async function handleScreener(event) {
     pageSize,
     rows: rows.slice(start, start + pageSize),
   });
+}
+
+/* ---------------- 自选红利指标（复用筛选器数据集，未就绪时后台预热、本次不阻塞） ---------------- */
+async function handleWatchMetrics(event) {
+  const codes = (Array.isArray(event.codes) ? event.codes : [])
+    .map((c) => String(c))
+    .filter((c) => /^\d{6}$/.test(c))
+    .slice(0, 60);
+  if (!codes.length) return ok({ ready: false, rows: [] });
+
+  const dataset = cacheGet('scr:full', 12 * 3600 * 1000);
+  if (!dataset || !dataset.rows || !dataset.rows.length) {
+    buildScreenerDataset().catch(() => {});
+    return ok({ ready: false, rows: [] });
+  }
+  const map = {};
+  dataset.rows.forEach((r) => { map[r.code] = r; });
+  const rows = codes.map((code) => {
+    const r = map[code];
+    if (!r) return null;
+    return {
+      code,
+      ttmYield: r.ttmYield,
+      ttmPerShare: r.ttmPerShare,
+      peTTM: r.peTTM,
+      pb: r.pb,
+      board: r.board,
+    };
+  }).filter(Boolean);
+  return ok({ ready: true, rows });
 }
 
 /* ---------------- 股债利差（全A中位数股息率 vs 10Y国债） ---------------- */
@@ -845,6 +880,7 @@ async function handlePortfolio(event) {
   quotes.forEach((q) => { qMap[q.code] = q; });
 
   let totalValue = 0, costedValue = 0, costedCost = 0, hasAnyCost = false, yearTotal = 0, ttmTotal = 0;
+  let cyNum = 0, cyDen = 0, dgNum = 0, dgDen = 0;   // 成本股息率/股息增长加权累加
   const now = new Date();
   const todayStr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
   const cashflow = { months: [], pendingTotal: 0, pendingCount: 0, pendingItems: [] };
@@ -858,6 +894,10 @@ async function handlePortfolio(event) {
     const implemented = parsed.implemented;
     const pending = parsed.pending;
     const ttm = div.calcTTMDividend(implemented);
+    const dpsStats = div.annualDpsStats(implemented, now);
+    const costYield = h.cost !== null && h.cost > 0 && ttm.perShare > 0
+      ? +((ttm.perShare / h.cost) * 100).toFixed(2)
+      : null;
     // 今年已除息的每股分红合计（税前）
     let yearPerShare = 0;
     implemented.forEach((it) => {
@@ -873,6 +913,15 @@ async function handlePortfolio(event) {
     }
     yearTotal += yearPerShare * h.shares;
     ttmTotal += ttm.perShare * h.shares;
+    // 加权成本股息率：Σ(TTM每股分红×股数) / Σ(成本×股数)；股息增长按TTM收息金额加权
+    if (h.cost !== null && h.cost > 0 && ttm.perShare > 0) {
+      cyNum += ttm.perShare * h.shares;
+      cyDen += h.cost * h.shares;
+    }
+    if (dpsStats.dpsGrowth !== null && ttm.perShare > 0) {
+      dgNum += dpsStats.dpsGrowth * ttm.perShare * h.shares;
+      dgDen += ttm.perShare * h.shares;
+    }
 
     // 除息倒计时：未来 90 天内最近一次已定除息
     let nextEx = null;
@@ -944,6 +993,10 @@ async function handlePortfolio(event) {
       changePercent: isNum(quote.changePercent) ? quote.changePercent : null,
       ttmPerShare: ttm.perShare,
       ttmYield: price !== null && ttm.perShare > 0 ? +((ttm.perShare / price) * 100).toFixed(2) : null,
+      costYield,                                              // 成本股息率（TTM/成本）
+      cumDiv5y: dpsStats.cum5y,                               // 近5个完整年度每股现金分红合计
+      dpsGrowth: dpsStats.dpsGrowth,                          // 最近两个完整年度每股分红同比%
+      divYears: dpsStats.divYears,                            // 历史有现金分红年度数
       yearDividend: +(yearPerShare * h.shares).toFixed(2),   // 今年已收息（税前）
       ttmDividend: +(ttm.perShare * h.shares).toFixed(2),    // 近12个月分红（税前）
       nextEx,                                                 // 除息倒计时
@@ -975,6 +1028,8 @@ async function handlePortfolio(event) {
     yearReceived: +yearTotal.toFixed(2),                     // 今年已收息（税前）
     expectedAnnual: +ttmTotal.toFixed(2),                    // 预期年度分红（按TTM口径）
     portfolioYield: totalValue > 0 ? +((ttmTotal / totalValue) * 100).toFixed(2) : null, // 组合TTM股息率
+    weightedCostYield: cyDen > 0 ? +((cyNum / cyDen) * 100).toFixed(2) : null,            // 组合成本股息率
+    dpsGrowth: dgDen > 0 ? +(dgNum / dgDen).toFixed(2) : null,                            // 组合股息工资同比%
   };
   const result = { items, summary, cashflow };
   cacheSet(ck, result);
@@ -994,6 +1049,7 @@ exports.main = async (event = {}) => {
       case 'checkAlerts': return await handleCheckAlerts(event);
       case 'indexChart': return await handleIndexChart(event);
       case 'screener': return await handleScreener(event);
+      case 'watchMetrics': return await handleWatchMetrics(event);
       case 'spread': return await handleSpread(event);
       case 'annualReport': return await handleAnnualReport(event);
       case 'reinvest': return await handleReinvest(event);
