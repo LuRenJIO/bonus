@@ -153,7 +153,7 @@ function aggregateAnnual(implemented) {
       agg.latestShares = Math.max(agg.latestShares, it.totalShares);
       agg.totalCash += it.perShare * it.totalShares;
     }
-    agg.records.push({ exDate: it.exDate, perShare: +it.perShare.toFixed(4), profile: it.profile });
+    agg.records.push({ exDate: it.exDate, perShare: +it.perShare.toFixed(4), profile: it.profile, reportDate: it.reportDate || null, progress: it.progress || '' });
   });
   return Object.values(map).sort((a, b) => a.year - b.year); // 升序
 }

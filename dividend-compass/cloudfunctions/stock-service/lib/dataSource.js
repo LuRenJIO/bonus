@@ -312,15 +312,20 @@ async function getAnalystConsensus(code) {
 
   const epsByYear = {};   // 自然年 → EPS 预测数组
   const ratings = { buy: 0, increase: 0, neutral: 0, reduce: 0, sell: 0 };
+  const aimPrices = [];
   let industryName = null;
   let latestDate = '';
 
   rows.forEach((r) => {
     const pubYear = parseInt((r.publishDate || '').slice(0, 4), 10);
     if (!pubYear) return;
-    // 按发布年份把"今年/次年"预测对齐到自然年
+    // 按发布年份把"今年/次年/后年"预测对齐到自然年
     if (r.predictThisYearEps) pushEps(epsByYear, pubYear, r.predictThisYearEps);
     if (r.predictNextYearEps) pushEps(epsByYear, pubYear + 1, r.predictNextYearEps);
+    if (r.predictNextTwoYearEps) pushEps(epsByYear, pubYear + 2, r.predictNextTwoYearEps);
+    // 目标价（研报给出的合理价位，用于与现价对照的辅助信号）
+    const aim = parseFloat(r.indvAimPriceT);
+    if (isFinite(aim) && aim > 0) aimPrices.push(aim);
     // 评级分布
     const rt = r.emRatingName || '';
     if (rt.indexOf('买入') >= 0) ratings.buy++;
@@ -332,16 +337,27 @@ async function getAnalystConsensus(code) {
     if (r.publishDate > latestDate) latestDate = (r.publishDate || '').slice(0, 10);
   });
 
-  // 各年中位数
+  // 各年中位数 + 分歧度（变异系数，越小说明机构分歧越小）
   const medianByYear = {};
+  const statsByYear = {};
   Object.keys(epsByYear).forEach((y) => {
     const arr = epsByYear[y].filter((v) => isFinite(v) && v > 0).sort((a, b) => a - b);
-    if (arr.length) medianByYear[y] = +arr[Math.floor(arr.length / 2)].toFixed(4);
+    if (!arr.length) return;
+    const med = arr[Math.floor(arr.length / 2)];
+    const n = arr.length;
+    const meanVal = arr.reduce((a, b) => a + b, 0) / n;
+    const sd = n >= 2 ? Math.sqrt(arr.reduce((a, b) => a + (b - meanVal) * (b - meanVal), 0) / n) : 0;
+    medianByYear[y] = +med.toFixed(4);
+    statsByYear[y] = { median: +med.toFixed(4), count: n, cv: meanVal > 0 ? +(sd / meanVal).toFixed(4) : null };
   });
+  aimPrices.sort((a, b) => a - b);
 
   return {
     count: rows.length,
-    medianByYear,         // 如 {"2026":65.1, "2027":68.2}
+    medianByYear,         // 如 {"2026":65.1, "2027":68.2, "2028":70.5}
+    statsByYear,          // 每年 {median, count, cv}，cv 用于分歧度
+    targetPrice: aimPrices.length ? +aimPrices[Math.floor(aimPrices.length / 2)].toFixed(2) : null,
+    targetPriceCount: aimPrices.length,
     ratings,              // 评级分布
     industryName,         // 所属行业（如"白酒Ⅱ"）
     latestDate,           // 最新研报日期
@@ -354,6 +370,179 @@ function pushEps(map, year, val) {
   if (!map[year]) map[year] = [];
   map[year].push(v);
 }
+
+/* ---------------- 4.1 业绩预告/快报（净利前瞻，东财 datacenter） ---------------- */
+
+/**
+ * 最新一期的归母净利润业绩预告（预告中值）
+ * 仅保留"报告期年份晚于最近年报"的记录，避免把历史预告当新信息
+ * @returns {reportDate, year, noticeDate, mid, yoy, type} | null
+ */
+async function getEarningsForecast(code) {
+  const url = 'https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_PUBLIC_OP_NEWPREDICT' +
+    '&columns=ALL&pageSize=30&sortColumns=NOTICE_DATE&sortTypes=-1&filter=' +
+    encodeURIComponent('(SECURITY_CODE="' + code + '")');
+  const text = await httpGet(url, { headers: { Referer: 'https://data.eastmoney.com/' }, timeout: 5000 });
+  const j = JSON.parse(text);
+  const rows = (j && j.result && j.result.data) || [];
+  const out = [];
+  rows.forEach((r) => {
+    const fin = String(r.PREDICT_FINANCE || '');
+    if (fin.indexOf('净利润') < 0) return;
+    if (fin.indexOf('扣除') >= 0) return;           // 扣非优先级低
+    const rd = (r.REPORT_DATE || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rd)) return;
+    const lower = parseFloat(r.PREDICT_AMT_LOWER);
+    const upper = parseFloat(r.PREDICT_AMT_UPPER);
+    let mid = null;
+    if (isFinite(lower) && isFinite(upper) && lower > 0 && upper > 0) mid = (lower + upper) / 2;
+    else {
+      const base = parseFloat(r.PREYEAR_SAME_PERIOD);
+      const yoy = parseFloat(r.INCREASE_JZ);
+      if (isFinite(base) && base > 0 && isFinite(yoy)) mid = base * (1 + yoy / 100);
+    }
+    if (!(mid > 0)) return;
+    out.push({
+      reportDate: rd,
+      year: parseInt(rd.slice(0, 4), 10),
+      noticeDate: (r.NOTICE_DATE || '').slice(0, 10),
+      mid,
+      yoy: isFinite(parseFloat(r.INCREASE_JZ)) ? +parseFloat(r.INCREASE_JZ) : null,
+      type: r.PREDICT_TYPE || '',
+      isParent: fin.indexOf('归属于') >= 0,
+    });
+  });
+  if (!out.length) return null;
+  // 报告期最新 → 同报告期优先归母 → 公告日最新
+  out.sort((a, b) => (b.year - a.year) ||
+    ((b.isParent ? 1 : 0) - (a.isParent ? 1 : 0)) ||
+    (b.noticeDate > a.noticeDate ? 1 : -1));
+  const pick = out[0];
+  return {
+    reportDate: pick.reportDate,
+    year: pick.year,
+    noticeDate: pick.noticeDate,
+    mid: pick.mid,
+    yoy: pick.yoy,
+    type: pick.type,
+  };
+}
+
+/* ---------------- 4.2 周期景气：商品期货 / 行业指数（预测修正用） ---------------- */
+
+/** 行业 → 商品期货主连（sign=+1 产品价格与利润同向；-1 成本项，反向） */
+const COMMODITY_MAP = [
+  { kw: ['煤炭'], symbol: 'JM0', label: '焦煤期货', sign: 1 },
+  { kw: ['石油', '炼化', '油服', '油气'], symbol: 'SC0', label: '原油期货', sign: 1 },
+  { kw: ['黄金'], symbol: 'AU0', label: '沪金期货', sign: 1 },
+  { kw: ['铜'], symbol: 'CU0', label: '沪铜期货', sign: 1 },
+  { kw: ['铝'], symbol: 'AL0', label: '沪铝期货', sign: 1 },
+  { kw: ['锂'], symbol: 'LC0', label: '碳酸锂期货', sign: 1 },
+  { kw: ['普钢', '特钢', '钢铁'], symbol: 'RB0', label: '螺纹钢期货', sign: 1 },
+  { kw: ['水泥', '玻璃', '建材'], symbol: 'FG0', label: '玻璃期货', sign: 1 },
+  { kw: ['化纤', '化学纤维'], symbol: 'TA0', label: 'PTA期货', sign: 1 },
+  { kw: ['造纸'], symbol: 'SP0', label: '纸浆期货', sign: 1 },
+  { kw: ['饲料'], symbol: 'M0', label: '豆粕期货（成本）', sign: -1 },
+  { kw: ['航空', '机场'], symbol: 'SC0', label: '原油期货（成本）', sign: -1 },
+  { kw: ['橡胶', '轮胎'], symbol: 'RU0', label: '橡胶期货（成本）', sign: -1 },
+];
+
+/** 行业 → 中证行业指数（无商品映射时用行业相对强弱） */
+const SECTOR_MAP = [
+  { kw: ['银行', '保险', '证券', '多元金融', '房地产', '地产'], code: '000934', label: '中证金融地产' },
+  { kw: ['医药', '医疗', '生物', '制药', '中药'], code: '000933', label: '中证医药卫生' },
+  { kw: ['电子', '半导体', '计算机', '软件', '通信'], code: '000935', label: '中证信息技术' },
+  { kw: ['电力设备', '新能源', '机械', '军工', '建筑', '交运', '运输', '电气'], code: '000930', label: '中证工业' },
+  { kw: ['电力', '公用', '燃气', '环保', '水务'], code: '000937', label: '中证公用事业' },
+  { kw: ['食品', '饮料', '白酒', '农业', '养殖', '种植'], code: '000932', label: '中证主要消费' },
+  { kw: ['汽车', '家电', '轻工', '旅游', '酒店', '餐饮', '零售', '商贸', '纺织', '服装', '家居', '传媒'], code: '000931', label: '中证可选消费' },
+  { kw: ['煤炭', '石油', '油气', '能源'], code: '000928', label: '中证能源' },
+  { kw: ['钢铁', '有色', '化工', '化学', '建材', '水泥', '玻璃', '金属'], code: '000929', label: '中证材料' },
+  { kw: ['电信', '运营商'], code: '000936', label: '中证电信业务' },
+];
+
+const momentumCache = new Map();   // key → {t, v}，6小时
+
+function parseJsonpArray(text) {
+  const m = /=\((\[.*\])\)\s*;?\s*$/s.exec(String(text));
+  if (!m) return null;
+  try { return JSON.parse(m[1]); } catch (e) { return null; }
+}
+
+/** 商品期货动量（60/120交易日涨跌幅）：新浪期货日K，6小时缓存 */
+async function getCommodityMomentum(industryName) {
+  const name = String(industryName || '');
+  if (!name) return null;
+  const hit = COMMODITY_MAP.find((m) => m.kw.some((k) => name.indexOf(k) >= 0));
+  if (!hit) return null;
+  const ck = 'cmd:' + hit.symbol;
+  const cached = momentumCache.get(ck);
+  if (cached && Date.now() - cached.t < 6 * 3600 * 1000) return cached.v;
+  const txt = await httpGet('https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_' + hit.symbol +
+    '=/InnerFuturesNewService.getDailyKLine?symbol=' + hit.symbol, { timeout: 4000 });
+  const rows = parseJsonpArray(txt) || [];
+  const closes = rows.map((r) => parseFloat(r.c)).filter((v) => isFinite(v) && v > 0);
+  if (closes.length < 130) return null;
+  const last = closes[closes.length - 1];
+  const ret60 = last / closes[closes.length - 61] - 1;
+  const ret120 = last / closes[closes.length - 121] - 1;
+  const v = {
+    kind: 'commodity',
+    symbol: hit.symbol,
+    label: hit.label,
+    sign: hit.sign,
+    ret60: +ret60.toFixed(4),
+    ret120: +ret120.toFixed(4),
+    asOf: rows[rows.length - 1].d,
+  };
+  momentumCache.set(ck, { t: Date.now(), v });
+  return v;
+}
+
+/** 行业指数相对沪深300的6个月强弱（无商品映射时的周期代理），6小时缓存 */
+async function getSectorMomentum(industryName, benchCloses) {
+  const name = String(industryName || '');
+  if (!name) return null;
+  const hit = SECTOR_MAP.find((m) => m.kw.some((k) => name.indexOf(k) >= 0));
+  if (!hit) return null;
+  const ck = 'sec:' + hit.code;
+  let list = null;
+  const cached = momentumCache.get(ck);
+  if (cached && Date.now() - cached.t < 6 * 3600 * 1000) list = cached.v;
+  if (!list) {
+    // 短超时直连腾讯月K，避免复用带重试的通用通道拖慢 overview
+    try {
+      const sym = 'sh' + hit.code;
+      const text = await httpGet('https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=' +
+        sym + ',month,,,8,', { headers: { Referer: 'https://gu.qq.com/' }, timeout: 4000 });
+      const j = JSON.parse(text);
+      const node = j && j.data && j.data[sym];
+      const rows = (node && node.month) || [];
+      list = rows.map((r) => ({ ym: String(r[0]).slice(0, 7), close: parseFloat(r[2]) }))
+        .filter((it) => isFinite(it.close) && it.close > 0);
+      if (list.length < 7) list = null;
+    } catch (e) { list = null; }
+    if (list) momentumCache.set(ck, { t: Date.now(), v: list });
+  }
+  if (!list || list.length < 7) return null;
+  const ret6 = list[list.length - 1].close / list[0].close - 1;
+  let rel = null;
+  if (benchCloses && benchCloses.length >= 7) {
+    const benchRet = benchCloses[benchCloses.length - 1].close / benchCloses[0].close - 1;
+    rel = ret6 - benchRet;
+  }
+  return {
+    kind: 'sector',
+    code: hit.code,
+    label: hit.label,
+    sign: 1,
+    ret60: null,
+    ret120: +ret6.toFixed(4),
+    rel: rel === null ? null : +rel.toFixed(4),
+    asOf: list[list.length - 1].ym,
+  };
+}
+
 
 /* ---------------- 5. 历史月K线（不复权，用于股息率曲线） ---------------- */
 
@@ -677,6 +866,9 @@ module.exports = {
   quoteBatch: withRetry(quoteBatch, 2),
   getFinanceMain: withRetry(getFinanceMain, 2),
   getAnalystConsensus: withRetry(getAnalystConsensus, 1),
+  getEarningsForecast: getEarningsForecast,
+  getCommodityMomentum: getCommodityMomentum,
+  getSectorMomentum: getSectorMomentum,
   getMonthlyCloses: withRetry(getMonthlyCloses, 1),
   getIndexMonthlyCloses: withRetry(getIndexMonthlyCloses, 1),
   getDailyCloses: getDailyCloses,       // 内部已多源回退+限时，不再外层重试（防撞函数超时）

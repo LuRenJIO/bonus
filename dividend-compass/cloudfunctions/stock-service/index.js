@@ -85,13 +85,15 @@ async function handleOverview(event) {
     }
   }
 
-  // 并行抓取七路数据（沪深300月K 带12小时缓存，多个股票共享）
-  const [quote, financeAnnualAll, financeReportsAll, dividendRaw, consensus, monthlyCloses, indexCloses] = await Promise.all([
+  // 并行抓取八路数据（沪深300月K 带12小时缓存，多个股票共享）；ETF/LOF 跳过业绩预告
+  const isFund = /^(51|56|58|15|16)/.test(code);
+  const [quote, financeAnnualAll, financeReportsAll, dividendRaw, consensus, earningsForecast, monthlyCloses, indexCloses] = await Promise.all([
     ds.getQuote(code, market).catch(() => null),
     ds.getFinanceMain(code, 1).catch(() => []),   // 按年度
     ds.getFinanceMain(code, 0).catch(() => []),   // 按报告期
     ds.getDividendHistory(code).catch(() => []),
     ds.getAnalystConsensus(code).catch(() => null), // 机构一致预期（研报聚合）
+    isFund ? Promise.resolve(null) : ds.getEarningsForecast(code).catch(() => null), // 业绩预告（净利前瞻）
     ds.getMonthlyCloses(code, market, 66).catch(() => null), // 月末收盘价（股息率曲线）
     getIndexCloses(),                              // 沪深300月末收盘（Beta基准）
   ]);
@@ -131,10 +133,21 @@ async function handleOverview(event) {
   }
   const latestDebtRatio = latestReport && isNum(latestReport.debtRatio) ? latestReport.debtRatio : null;
 
-  // 预测（多模型区间 + 盈利修正，含机构一致预期）
+  // 预测（多模型区间 + 风险修正，含机构一致预期/业绩预告/周期景气）
   const totalShares = quote.totalShares || (implemented[0] && implemented[0].totalShares) || null;
+  // 周期景气：有商品映射用对应期货（含黄金/原油等海外定价品种），否则用行业指数相对沪深300强弱
+  // ETF/LOF 不做个股盈利预测，跳过额外请求
+  let cycle = null;
+  if (!isFund) {
+    const industryName = (consensus && consensus.industryName) || quote.industryName || '';
+    if (industryName) {
+      cycle = await ds.getCommodityMomentum(industryName).catch(() => null);
+      if (!cycle) cycle = await ds.getSectorMomentum(industryName, indexCloses).catch(() => null);
+    }
+  }
   const prediction = pred.predict(
-    annualAgg, payoutRatios, financeAnnual, financeReports, quote.price, totalShares, consensus
+    annualAgg, payoutRatios, financeAnnual, financeReports, quote.price, totalShares, consensus,
+    { pending, earningsForecast, cycle }
   );
 
   // 分红可持续性体检
@@ -176,6 +189,8 @@ async function handleOverview(event) {
       latestDate: consensus.latestDate,
       ratings: consensus.ratings,
       medianByYear: consensus.medianByYear,
+      targetPrice: consensus.targetPrice || null,
+      targetPriceCount: consensus.targetPriceCount || 0,
     } : null,
     prediction,
     yieldCurve: (() => {

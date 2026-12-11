@@ -92,7 +92,7 @@ function assert(cond, msg) {
     const p = d.prediction;
     console.log('\n  [预测目标] ' + p.nextPeriod);
     if (p.basic) {
-      console.log('  [多模型] 模型A(趋势): ' + p.basic.modelA.value + '元 (增速' + p.basic.modelA.divGrowth + '%)');
+      console.log('  [多模型] 模型A(Lintner粘性): ' + p.basic.modelA.value + '元 (趋势' + p.basic.modelA.divGrowth + '%, λ=' + p.basic.modelA.lambda + ')');
       if (p.basic.modelB) console.log('           模型B(派息率×净利): ' + p.basic.modelB.value + '元 (派息率' + p.basic.modelB.payoutRatio + '%, 净利增速' + p.basic.modelB.profitGrowth + '%)');
       if (p.basic.modelC) console.log('           模型C(机构预期): ' + p.basic.modelC.value + '元 (一致预期EPS ' + p.basic.modelC.eps + '元 × 派息率' + p.basic.modelC.payoutRatio + '%, ' + p.basic.modelC.orgCount + '篇研报)');
       console.log('           区间: 保守' + p.basic.range.conservative + ' / 中性' + p.basic.range.neutral + ' / 乐观' + p.basic.range.optimistic + '元');
@@ -107,6 +107,8 @@ function assert(cond, msg) {
     assert(p.hasEnoughData === true, '预测数据充足');
     assert(p.basic && p.basic.range.neutral > 0, '多模型中性预测 > 0');
     assert(p.enhanced && p.enhanced.range.neutral > 0, '盈利修正预测 > 0');
+    assert(p.context && p.context.targetYear, '预测口径上下文: 目标' + p.context.targetYear + '年 · 派息率' + p.context.payoutRatio + '% · 盈利增速' + p.context.profitGrowth + '%');
+    assert(p.basic.backtest === null || p.basic.backtest.n >= 3, '历史回测校准有效: ' + (p.basic.backtest ? p.basic.backtest.n + '年/MAE ' + (p.basic.backtest.mape * 100).toFixed(1) + '%' : '样本不足'));
     // 机构一致预期（茅台研报覆盖充分，应产出模型C与一致预期因子）
     if (d.consensus) {
       console.log('  [机构一致预期] ' + (d.consensus.industryName || '-') + ' · 近1年' + d.consensus.count + '篇 · 各年中位数EPS: ' + JSON.stringify(d.consensus.medianByYear) + ' · 评级: ' + JSON.stringify(d.consensus.ratings));

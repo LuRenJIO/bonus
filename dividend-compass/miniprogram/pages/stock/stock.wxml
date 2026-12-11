@@ -162,21 +162,28 @@
 
         <!-- 模型明细 -->
         <view class="model-box">
+          <view class="model-row" wx:if="{{d.prediction.basic.modelP}}">
+            <text class="model-name">模型P 预案锁定</text>
+            <text class="model-val num">{{fmt.fmtNum(d.prediction.basic.modelP.value, 3)}}元</text>
+          </view>
+          <view class="model-note" wx:if="{{d.prediction.basic.modelP}}">已公告方案：已实施 {{fmt.fmtNum(d.prediction.basic.modelP.knownPerShare, 3)}}元 + 待实施 {{fmt.fmtNum(d.prediction.basic.modelP.pendingPerShare, 3)}}元</view>
           <view class="model-row">
-            <text class="model-name">模型A 分红趋势</text>
+            <text class="model-name">模型A 分红粘性</text>
             <text class="model-val num">{{fmt.fmtNum(d.prediction.basic.modelA.value, 3)}}元</text>
           </view>
-          <view class="model-note">近几个分红年度CAGR {{fmt.signed(d.prediction.basic.modelA.divGrowth, 1)}}%（限幅后 {{fmt.signed(d.prediction.basic.modelA.clampedGrowth, 1)}}%），{{d.prediction.basic.modelA.desc}}</view>
+          <view class="model-note">Lintner部分调整：常态分红 {{fmt.fmtNum(d.prediction.basic.modelA.baseDPS, 3)}}元 → 目标 {{fmt.fmtNum(d.prediction.basic.modelA.targetDPS, 3)}}元（粘性系数 {{d.prediction.basic.modelA.lambda}}），趋势 {{fmt.signed(d.prediction.basic.modelA.divGrowth, 1)}}%/年</view>
           <view class="model-row" wx:if="{{d.prediction.basic.modelB}}">
             <text class="model-name">模型B 派息率×净利</text>
             <text class="model-val num">{{fmt.fmtNum(d.prediction.basic.modelB.value, 3)}}元</text>
           </view>
-          <view class="model-note" wx:if="{{d.prediction.basic.modelB}}">近3年均值派息率 {{fmt.fmtNum(d.prediction.basic.modelB.payoutRatio, 1)}}% × 预测净利润（增速 {{fmt.signed(d.prediction.basic.modelB.profitGrowth, 1)}}%）</view>
+          <view class="model-note" wx:if="{{d.prediction.basic.modelB}}">稳健派息率 {{fmt.fmtNum(d.prediction.basic.modelB.payoutRatio, 1)}}% × {{d.prediction.basic.modelB.profitSource === 'forecast' ? '业绩预告' : '预测'}}净利润（增速 {{fmt.signed(d.prediction.basic.modelB.profitGrowth, 1)}}%）</view>
           <view class="model-row" wx:if="{{d.prediction.basic.modelC}}">
             <text class="model-name">模型C 机构预期</text>
             <text class="model-val num">{{fmt.fmtNum(d.prediction.basic.modelC.value, 3)}}元</text>
           </view>
-          <view class="model-note" wx:if="{{d.prediction.basic.modelC}}">近1年 {{d.prediction.basic.modelC.orgCount}} 篇研报一致预期EPS {{fmt.fmtNum(d.prediction.basic.modelC.eps, 2)}}元 × 均值派息率 {{fmt.fmtNum(d.prediction.basic.modelC.payoutRatio, 1)}}%</view>
+          <view class="model-note" wx:if="{{d.prediction.basic.modelC}}">近1年 {{d.prediction.basic.modelC.orgCount}} 篇研报一致预期EPS {{fmt.fmtNum(d.prediction.basic.modelC.eps, 2)}}元 × 稳健派息率 {{fmt.fmtNum(d.prediction.basic.modelC.payoutRatio, 1)}}%</view>
+          <view class="model-note" wx:if="{{d.prediction.basic.backtest}}">历史回测 {{d.prediction.basic.backtest.n}} 年：平均绝对误差 {{fmt.fmtNum(d.prediction.basic.backtest.mape * 100, 1)}}%，偏差中位数 {{fmt.signed(d.prediction.basic.backtest.bias * 100, 1)}}%</view>
+          <view class="model-note" wx:if="{{d.prediction.context.incompleteYear && d.prediction.context.knownPerShare > 0}}">已实施中期分红 {{fmt.fmtNum(d.prediction.context.knownPerShare, 3)}}元/股，以上为全年合计预测</view>
         </view>
       </block>
 
@@ -219,7 +226,7 @@
         </view>
       </block>
 
-      <view class="pred-note">预测基于公开历史数据推算，仅供参考，实际分红以公司公告为准</view>
+      <view class="pred-note">预测基于公开历史数据、分红预案、机构一致预期、业绩预告与行业景气推算，仅供参考，实际分红以公司公告为准</view>
     </view>
 
     <!-- 无预测数据 -->
