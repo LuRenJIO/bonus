@@ -15,6 +15,10 @@
       <view class="pf-hero-title">收息记账本</view>
       <view class="pf-hero-sub">录入持仓，自动统计今年已收分红、组合股息率与预期分红现金流</view>
       <view class="pf-hero-btn btn-gold" hover-class="press-in" bindtap="onToggleForm">+ 添加第一笔持仓</view>
+      <view class="pf-hero-goal" bindtap="openGoalEditor">
+        {{goal && goal.annualGoal ? '收息目标：' + goal.annualGoal + ' 元/年 · 修改' : '先设定收息目标 ›'}}
+      </view>
+      <view class="pf-hero-hint" wx:if="{{goal && goal.annualGoal}}">添加持仓后自动计算目标进度与息覆月数</view>
     </view>
   </block>
 

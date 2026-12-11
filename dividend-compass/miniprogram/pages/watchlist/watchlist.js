@@ -81,11 +81,14 @@ Page({
   },
 
   /** 单行红利指标文案 */
-  buildInfoText(it, metrics, metricsReady) {
+  buildInfoText(it, metrics, metricsReady, failed) {
     if (!it || it.isGold) return '';
     if (it.isEtf) return '场内基金 · 查看行情与走势';
     const m = metrics && metrics[it.code];
-    if (!m) return metricsReady ? '股息率 -- · 暂无分红数据' : '股息率加载中…';
+    if (!m) {
+      if (failed) return '红利指标暂不可用 · 下拉重试';
+      return metricsReady ? '股息率 -- · 暂无分红数据' : '股息率加载中…';
+    }
     const parts = ['股息率 ' + (m.ttmYield === null || m.ttmYield === undefined ? '--' : m.ttmYield + '%')];
     if (m.peTTM !== null && m.peTTM !== undefined && isFinite(m.peTTM)) parts.push('PE ' + Number(m.peTTM).toFixed(1));
     if (m.board) parts.push(m.board);
@@ -103,6 +106,11 @@ Page({
         if ((this._metricRetry || 0) < 2) {
           this._metricRetry = (this._metricRetry || 0) + 1;
           this._retryTimer = setTimeout(() => this.fillMetrics(), 5000);
+        } else {
+          const annotate = (arr) => (arr || []).map((it) => Object.assign({}, it, {
+            infoText: this.buildInfoText(it, {}, true, true),
+          }));
+          this.setData({ stocks: annotate(this.data.stocks), etfs: annotate(this.data.etfs) });
         }
         return;
       }

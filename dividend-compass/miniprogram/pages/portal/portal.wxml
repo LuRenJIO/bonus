@@ -34,7 +34,7 @@
         <view class="mod-ic stock-ic-solid"><ui-icon name="chart" size="44" color="#0a0d12" /></view>
         <view class="mod-info">
           <view class="mod-name">拾息红利</view>
-          <view class="mod-desc">行情 · 筛选 · 日历 · 记账 · 提醒</view>
+          <view class="mod-desc">行情 · 筛选 · 日历 · 记账/目标</view>
         </view>
         <view class="mod-arr">›</view>
       </view>
@@ -93,6 +93,18 @@
     </view>
 
     <view class="pt-tip">进入模块后，点击右下角 ⇄ 可随时切换</view>
+
+    <!-- 收息快捷入口（目标进度在收息账本内） -->
+    <view class="pt-tools">
+      <view class="pt-tool" hover-class="press" bindtap="goPortfolio">
+        <text class="pt-tool-t">收息账本</text>
+        <text class="pt-tool-s">持仓 · 目标进度</text>
+      </view>
+      <view class="pt-tool" hover-class="press" bindtap="goCalendar">
+        <text class="pt-tool-t">分红日历</text>
+        <text class="pt-tool-s">除息 · 预案</text>
+      </view>
+    </view>
 
     <!-- 反馈 -->
     <view class="pt-footer">

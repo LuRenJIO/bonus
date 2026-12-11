@@ -63,11 +63,12 @@
     </view>
 
     <!-- 今日分红动态：近7天分红预案/实施公告 -->
-    <view class="card news-card" wx:if="{{dividendNews.length}}">
+    <view class="card news-card" wx:if="{{briefItems.length}}">
       <view class="card-title">
         <text>今日分红动态</text>
         <text class="sub link-gold" bindtap="goCalendar">分红日历 ›</text>
       </view>
+      <view class="news-empty" wx:if="{{!dividendNews.length}}">近7日暂无分红预案公告</view>
       <view
         class="news-row"
         wx:for="{{dividendNews}}"
@@ -135,7 +136,7 @@
         <view class="q-icon"><ui-icon name="coin" size="40" /></view>
         <view class="q-text">
           <view class="q-title">收息记账</view>
-          <view class="q-sub">持仓 · 年报</view>
+          <view class="q-sub">持仓 · 目标 · 年报</view>
         </view>
       </view>
       <view class="q-divider"></view>

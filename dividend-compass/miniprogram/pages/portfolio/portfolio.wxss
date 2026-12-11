@@ -29,6 +29,16 @@
   font-weight: 600;
   border-radius: 40rpx;
 }
+.pf-hero-goal {
+  margin-top: 24rpx;
+  font-size: 24rpx;
+  color: var(--gold);
+}
+.pf-hero-hint {
+  margin-top: 8rpx;
+  font-size: 20rpx;
+  color: var(--text-dim);
+}
 
 /* 汇总卡 */
 .pf-tabs {

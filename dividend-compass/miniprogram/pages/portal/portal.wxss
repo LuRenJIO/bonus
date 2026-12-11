@@ -235,6 +235,31 @@
   text-align: center;
   line-height: 1.6;
 }
+.pt-tools {
+  display: flex;
+  gap: 16rpx;
+  padding: 8rpx 32rpx 0;
+}
+.pt-tool {
+  flex: 1;
+  background: var(--card);
+  border: 1rpx solid var(--border);
+  border-radius: var(--radius-md, 12rpx);
+  padding: 18rpx 20rpx;
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+.pt-tool-t {
+  display: block;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: var(--gold);
+}
+.pt-tool-s {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 19rpx;
+  color: var(--text-dim);
+}
 .pt-footer {
   padding: 20rpx 40rpx 30rpx;
   text-align: center;

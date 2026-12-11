@@ -344,6 +344,12 @@
 
 /* ---------- 今日分红动态 ---------- */
 .news-card { padding-bottom: 8rpx; }
+.news-empty {
+  font-size: 22rpx;
+  color: var(--text-dim);
+  padding: 18rpx 0 20rpx;
+  text-align: center;
+}
 .news-row {
   display: flex;
   align-items: center;

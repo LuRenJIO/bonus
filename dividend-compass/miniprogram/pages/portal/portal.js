@@ -59,4 +59,12 @@ Page({
   goWatchlist() {
     wx.navigateTo({ url: '/pages/watchlist/watchlist' });
   },
+
+  goPortfolio() {
+    wx.navigateTo({ url: '/pages/portfolio/portfolio' });
+  },
+
+  goCalendar() {
+    wx.navigateTo({ url: '/pages/calendar/calendar' });
+  },
 });
